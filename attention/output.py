@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import csv
+import os
+from datetime import date
+from typing import Iterable
+
+from tabulate import tabulate
+
+from .analysis import AggregatedRow
+from .utils import format_date
+
+
+COLUMNS = [
+    "市場",
+    "代號",
+    "名稱",
+    "風險評級",
+    "觸發原因",
+    "最後注意日",
+    "狀態",
+    "成交量放大倍數",
+    "漲幅%",
+    "TSE第一款",
+]
+
+
+def _format_number(value: float | None, missing: str) -> str:
+    if value is None:
+        return missing
+    text = f"{value:.2f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def _status_and_risk(code: str, announced: set[str]) -> tuple[str, str]:
+    if code in announced:
+        return "✅ 已公告 (排除)", "低風險"
+    return "⚠️ 未公告 (高風險)", "高風險"
+
+
+def _sort_key(row: AggregatedRow) -> tuple[int, str]:
+    market_order = {"TSE": 0, "OTC": 1}
+    return (market_order.get(row.market, 99), row.code)
+
+
+def build_rows(rows: Iterable[AggregatedRow], announced: set[str], missing: str) -> list[list[str]]:
+    data: list[list[str]] = []
+    for row in sorted(rows, key=_sort_key):
+        status, risk = _status_and_risk(row.code, announced)
+        data.append(
+            [
+                row.market,
+                row.code,
+                row.name,
+                risk,
+                row.reason,
+                format_date(row.last_date),
+                status,
+                _format_number(row.volume_multiplier, missing),
+                _format_number(row.pct_change, missing),
+                str(row.tse_clause1),
+            ]
+        )
+    return data
+
+
+def print_table(rows: Iterable[AggregatedRow], announced: set[str]) -> None:
+    data = build_rows(rows, announced, "-")
+    print(tabulate(data, headers=COLUMNS, tablefmt="github"))
+
+
+def _default_filename(dates: list[date]) -> str:
+    start = min(dates)
+    end = max(dates)
+    filename = f"attention_{start.strftime('%Y%m%d')}_{end.strftime('%Y%m%d')}.csv"
+    return os.path.join("output", filename)
+
+
+def write_csv(rows: Iterable[AggregatedRow], announced: set[str], output_path: str | None, dates: list[date]) -> str:
+    if output_path is None:
+        output_path = _default_filename(dates)
+    output_dir = os.path.dirname(output_path)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+    data = build_rows(rows, announced, "")
+    with open(output_path, "w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(COLUMNS)
+        writer.writerows(data)
+    return output_path
